@@ -24,7 +24,8 @@ label {
 }
 
 textarea,
-input[type="number"] {
+input[type="number"],
+select {
     width: 100%;
     border: 1px solid #777;
     border-radius: 5px;
@@ -39,6 +40,10 @@ textarea {
 }
 
 input[type="number"] {
+    padding: 7px 8px;
+}
+
+select {
     padding: 7px 8px;
 }
 

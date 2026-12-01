@@ -21,6 +21,13 @@
         Humanize typing (mistakes, pauses & corrections)
       </label>
 
+      <label for="humanizationLevel">Humanization level</label>
+      <select id="humanizationLevel">
+        <option value="light">Light — 2.5% mistake chance</option>
+        <option value="medium" selected>Medium — 5.7% mistake chance</option>
+        <option value="heavy">Heavy — 10% mistake chance</option>
+      </select>
+
       <button id="startWriting" type="button">Start Writing</button>
       <progress id="progressBar" max="100" value="0" hidden></progress>
       <p id="progressText"></p>

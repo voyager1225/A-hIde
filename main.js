@@ -1,10 +1,16 @@
 const textInput = document.getElementById("inputText");
 const speedInput = document.getElementById("typingSpeed");
 const humanizeInput = document.getElementById("humanizeTyping");
+const levelInput = document.getElementById("humanizationLevel");
 const startButton = document.getElementById("startWriting");
 const status = document.getElementById("status");
 const progressBar = document.getElementById("progressBar");
 const progressText = document.getElementById("progressText");
+const humanizationLevels = {
+  light: { mistakeChance: 0.025, pauseScale: 0.5, delayVariation: 0.4 },
+  medium: { mistakeChance: 0.057, pauseScale: 1, delayVariation: 0.7 },
+  heavy: { mistakeChance: 0.1, pauseScale: 1.8, delayVariation: 1 }
+};
 
 const formatDuration = (milliseconds) => {
   const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
@@ -25,29 +31,39 @@ const formatClockTime = (milliseconds) => {
   });
 };
 
-const estimateTypingTime = (text, wpm, humanize) => {
+const estimateTypingTime = (text, wpm, humanize, level) => {
   const baseDelay = 60000 / wpm / 5;
   let total = text.length * baseDelay;
 
   if (humanize) {
-    total *= 1.025;
-    const estimatedMistakes = (text.match(/[A-Za-z]/g)?.length || 0) * 0.057;
-    total += estimatedMistakes * 650;
-    total += estimatedMistakes * (90 + 130) + estimatedMistakes * baseDelay;
+    const { mistakeChance, pauseScale, delayVariation } = level;
+    total *= 0.9 + delayVariation / 2;
+    const estimatedMistakes = (text.match(/[A-Za-z]/g)?.length || 0) * mistakeChance;
+    total += estimatedMistakes * 1200;
 
     for (const character of text) {
       if (character === " ") {
-        total += 215 * 0.06;
+        const wordPauseChance = Math.min(1, 0.1 * pauseScale);
+        const thinkingPauseChance = Math.min(1, 0.012 * pauseScale);
+        total += 800 * wordPauseChance;
+        total += 2750 * (1 - wordPauseChance) * thinkingPauseChance;
       } else if ([",", ";", ":"].includes(character)) {
-        total += 215 * 0.7;
+        total += 500 * Math.min(1, 0.7 * pauseScale);
       } else if ([".", "!", "?"].includes(character)) {
-        total += 360 * 0.8;
+        total += 750 * Math.min(1, 0.8 * pauseScale);
       }
     }
   }
 
   return total;
 };
+
+const updateHumanizationLevelState = () => {
+  levelInput.disabled = !humanizeInput.checked;
+};
+
+humanizeInput.addEventListener("change", updateHumanizationLevelState);
+updateHumanizationLevelState();
 
 let startedAt = 0;
 let estimatedDuration = 0;
@@ -79,6 +95,7 @@ startButton.addEventListener("click", async () => {
   const text = textInput.value;
   const wpm = Number(speedInput.value);
   const humanize = humanizeInput.checked;
+  const humanization = humanizationLevels[levelInput.value] || humanizationLevels.medium;
 
   if (!text) {
     status.textContent = "Enter some text first.";
@@ -92,7 +109,7 @@ startButton.addEventListener("click", async () => {
     return;
   }
 
-  estimatedDuration = estimateTypingTime(text, wpm, humanize);
+  estimatedDuration = estimateTypingTime(text, wpm, humanize, humanization);
   startedAt = Date.now();
   startButton.disabled = true;
   progressBar.hidden = false;
@@ -110,8 +127,8 @@ startButton.addEventListener("click", async () => {
 
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      args: [text, wpm, humanize],
-      func: async (content, wordsPerMinute, addHumanVariation) => {
+      args: [text, wpm, humanize, humanization],
+      func: async (content, wordsPerMinute, addHumanVariation, humanizationSettings) => {
         const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
         const target = document.activeElement;
         const isEditable =
@@ -138,29 +155,111 @@ startButton.addEventListener("click", async () => {
               inputType: "insertText",
               data: character
             }));
+            return { kind: "text-control", start, end: start + character.length };
           } else if (target.isContentEditable) {
             document.execCommand("insertText", false, character);
-          }
-        };
-
-        const backspace = () => {
-          if (target instanceof HTMLTextAreaElement ||
-              (target instanceof HTMLInputElement && ["text", "search", "email", "url", "tel", "password"].includes(target.type))) {
-            const end = target.selectionEnd ?? target.value.length;
-            const start = target.selectionStart ?? end;
-
-            if (start !== end) {
-              target.setRangeText("", start, end, "end");
-            } else if (end > 0) {
-              target.setRangeText("", end - 1, end, "end");
+            const selection = window.getSelection();
+            if (!selection?.rangeCount) {
+              return null;
             }
 
+            const caret = selection.getRangeAt(0);
+            if (caret.collapsed && caret.startContainer.nodeType === Node.TEXT_NODE) {
+              const offset = caret.startOffset;
+              if (offset > 0) {
+                const range = document.createRange();
+                range.setStart(caret.startContainer, offset - 1);
+                range.setEnd(caret.startContainer, offset);
+                return { kind: "contenteditable", range };
+              }
+            }
+
+            const beforeCaret = caret.cloneRange();
+            beforeCaret.selectNodeContents(target);
+            beforeCaret.setEnd(caret.startContainer, caret.startOffset);
+            return {
+              kind: "contenteditable",
+              textOffset: Math.max(0, beforeCaret.toString().length - character.length)
+            };
+          }
+
+          return null;
+        };
+
+        const correctCharacter = async (insertion, character) => {
+          if (insertion?.kind === "text-control") {
+            target.setRangeText("", insertion.start, insertion.end, "end");
             target.dispatchEvent(new InputEvent("input", {
               bubbles: true,
-              inputType: "deleteContentBackward"
+              inputType: "deleteContentBackward",
+              data: null
             }));
-          } else if (target.isContentEditable) {
-            document.execCommand("deleteContentBackward", false);
+
+            await sleep(200 + Math.random() * 300);
+            target.setRangeText(character, insertion.start, insertion.start, "end");
+            target.dispatchEvent(new InputEvent("input", {
+              bubbles: true,
+              inputType: "insertText",
+              data: character
+            }));
+            return;
+          }
+
+          if (insertion?.kind !== "contenteditable") {
+            return;
+          }
+
+          let range = insertion.range;
+          if (!range || !target.contains(range.startContainer)) {
+            const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+            let offsetRemaining = insertion.textOffset ?? 0;
+
+            while (walker.nextNode()) {
+              const node = walker.currentNode;
+              if (offsetRemaining < node.textContent.length) {
+                range = document.createRange();
+                range.setStart(node, offsetRemaining);
+                range.setEnd(node, Math.min(offsetRemaining + 1, node.textContent.length));
+                break;
+              }
+              offsetRemaining -= node.textContent.length;
+            }
+          }
+
+          if (!range || !target.contains(range.startContainer)) {
+            return;
+          }
+
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+
+          if (!document.execCommand("delete")) {
+            range.deleteContents();
+            target.dispatchEvent(new InputEvent("input", {
+              bubbles: true,
+              inputType: "deleteContentBackward",
+              data: null
+            }));
+          }
+
+          await sleep(200 + Math.random() * 300);
+          if (!document.execCommand("insertText", false, character)) {
+            const caret = window.getSelection();
+            const insertionRange = caret?.rangeCount
+              ? caret.getRangeAt(0)
+              : range;
+            const replacement = document.createTextNode(character);
+            insertionRange.insertNode(replacement);
+            insertionRange.setStartAfter(replacement);
+            insertionRange.collapse(true);
+            caret?.removeAllRanges();
+            caret?.addRange(insertionRange);
+            target.dispatchEvent(new InputEvent("input", {
+              bubbles: true,
+              inputType: "insertText",
+              data: character
+            }));
           }
         };
 
@@ -187,52 +286,24 @@ startButton.addEventListener("click", async () => {
         };
 
         const baseDelay = 60000 / wordsPerMinute / 5;
-        const mistakes = [];
-        let editableStartOffset =
-          target.selectionStart ??
-          target.selectionEnd ??
-          0;
-
-        if (target.isContentEditable) {
-          const selection = window.getSelection();
-          const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-          if (range) {
-            const beforeCaret = range.cloneRange();
-            beforeCaret.selectNodeContents(target);
-            beforeCaret.setEnd(range.startContainer, range.startOffset);
-            editableStartOffset = beforeCaret.toString().length;
-          } else {
-            editableStartOffset = target.textContent?.length || 0;
-          }
-        }
 
         for (let index = 0; index < content.length; index += 1) {
           const character = content[index];
 
-          if (addHumanVariation && /[A-Za-z]/.test(character) && Math.random() < 0.025) {
-            const wrongCharacter = character === character.toUpperCase()
-              ? character.toLowerCase()
-              : character.toUpperCase();
-
-            insertCharacter(wrongCharacter);
-            mistakes.push({
-              index,
-              wrongCharacter,
-              intendedCharacter: character
-            });
-          } else if (
+          if (
             addHumanVariation &&
-            /[a-zA-Z]/.test(character) &&
-            Math.random() < 0.032
+            /[A-Za-z]/.test(character) &&
+            Math.random() < humanizationSettings.mistakeChance
           ) {
-            const wrongCharacter = mistype(character);
+            const wrongCharacter = Math.random() < 0.44
+              ? (character === character.toUpperCase()
+                ? character.toLowerCase()
+                : character.toUpperCase())
+              : mistype(character);
             if (wrongCharacter) {
-              insertCharacter(wrongCharacter);
-              mistakes.push({
-                index,
-                wrongCharacter,
-                intendedCharacter: character
-              });
+              const insertion = insertCharacter(wrongCharacter);
+              await sleep(500 + Math.random() * 700);
+              await correctCharacter(insertion, character);
             } else {
               insertCharacter(character);
             }
@@ -242,20 +313,32 @@ startButton.addEventListener("click", async () => {
 
           let delay = baseDelay;
           if (addHumanVariation) {
-            delay *= 0.65 + Math.random() * 0.7;
+            const pauseScale = humanizationSettings.pauseScale;
+            delay *= 0.9 + Math.random() * humanizationSettings.delayVariation;
 
-            if (character === " " && Math.random() < 0.06) {
-              delay += 150 + Math.random() * 280;
-            } else if ([",", ";", ":"].includes(character) && Math.random() < 0.7) {
-              delay += 130 + Math.random() * 170;
-            } else if ([".", "!", "?"].includes(character) && Math.random() < 0.8) {
-              delay += 220 + Math.random() * 350;
+            if (character === " " && Math.random() < 0.1 * pauseScale) {
+              delay += 500 + Math.random() * 600;
+            } else if (
+              [",", ";", ":"].includes(character) &&
+              Math.random() < 0.7 * pauseScale
+            ) {
+              delay += 350 + Math.random() * 300;
+            } else if (
+              [".", "!", "?"].includes(character) &&
+              Math.random() < 0.8 * pauseScale
+            ) {
+              delay += 500 + Math.random() * 500;
+            } else if (
+              character === " " &&
+              Math.random() < 0.012 * pauseScale
+            ) {
+              delay += 1500 + Math.random() * 2500;
             }
           }
 
           await sleep(Math.max(10, delay));
 
-          const percentage = Math.round(((index + 1) / content.length) * 100);
+          const percentage = Math.min(99, Math.round(((index + 1) / content.length) * 100));
           try {
             chrome.runtime.sendMessage({
               type: "a-hide-progress",
@@ -265,92 +348,11 @@ startButton.addEventListener("click", async () => {
             // Progress updates are optional if the popup closes.
           }
         }
-
-        if (addHumanVariation && mistakes.length > 0) {
-          await sleep(350 + Math.random() * 700);
-
-          const sortedMistakes = [...mistakes].sort((a, b) => b.index - a.index);
-
-          for (let mistakeIndex = 0; mistakeIndex < sortedMistakes.length; mistakeIndex += 1) {
-            const mistake = sortedMistakes[mistakeIndex];
-            const absoluteIndex = editableStartOffset + mistake.index;
-
-            if (target instanceof HTMLTextAreaElement ||
-                (target instanceof HTMLInputElement &&
-                  ["text", "search", "email", "url", "tel", "password"].includes(target.type))) {
-              target.setSelectionRange(absoluteIndex, absoluteIndex + 1);
-              target.setRangeText(
-                mistake.intendedCharacter,
-                absoluteIndex,
-                absoluteIndex + 1,
-                "end"
-              );
-              target.dispatchEvent(new InputEvent("input", {
-                bubbles: true,
-                inputType: "insertReplacementText",
-                data: mistake.intendedCharacter
-              }));
-            } else if (target.isContentEditable) {
-              const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
-              let offsetRemaining = absoluteIndex;
-              let textNode = null;
-              let localOffset = 0;
-
-              while (walker.nextNode()) {
-                const currentNode = walker.currentNode;
-                if (offsetRemaining <= currentNode.textContent.length) {
-                  textNode = currentNode;
-                  localOffset = offsetRemaining;
-                  break;
-                }
-                offsetRemaining -= currentNode.textContent.length;
-              }
-
-              if (textNode) {
-                const range = document.createRange();
-                range.setStart(textNode, localOffset);
-                range.setEnd(textNode, Math.min(localOffset + 1, textNode.textContent.length));
-                range.deleteContents();
-                const replacementNode = document.createTextNode(mistake.intendedCharacter);
-                range.insertNode(replacementNode);
-
-                const caret = document.createRange();
-                caret.setStartAfter(replacementNode);
-                caret.collapse(true);
-                const selection = window.getSelection();
-                selection.removeAllRanges();
-                selection.addRange(caret);
-                target.dispatchEvent(new InputEvent("input", {
-                  bubbles: true,
-                  inputType: "insertReplacementText",
-                  data: mistake.intendedCharacter
-                }));
-              }
-            }
-
-            await sleep(90 + Math.random() * 260);
-
-            const correctionProgress = 100 - (
-              (((sortedMistakes.length - mistakeIndex - 1) / sortedMistakes.length) * 100) * 0.08
-            );
-            try {
-              chrome.runtime.sendMessage({
-                type: "a-hide-progress",
-                percentage: Math.min(100, Math.round(correctionProgress))
-              });
-            } catch {
-              // Progress updates are optional if the popup closes.
-            }
-          }
-
-          chrome.runtime.sendMessage({
-            type: "a-hide-progress",
-            percentage: 100
-          }).catch(() => {});
-        }
       }
     });
 
+    progressBar.value = 100;
+    progressText.textContent = "100% — complete";
     status.textContent = "Finished typing.";
   } catch (error) {
     status.textContent = error?.message || "Could not start typing.";
