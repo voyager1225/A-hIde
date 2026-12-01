@@ -1,0 +1,110 @@
+* {
+    box-sizing: border-box;
+}
+
+body {
+    width: 340px;
+    margin: 0;
+    color: #f0f0f0;
+    background: #333;
+    font-family: system-ui, -apple-system, sans-serif;
+}
+
+main {
+    padding: 16px;
+}
+
+h1 {
+    margin: 0 0 12px;
+}
+
+label {
+    display: block;
+    margin: 10px 0 5px;
+}
+
+textarea,
+input[type="number"] {
+    width: 100%;
+    border: 1px solid #777;
+    border-radius: 5px;
+    background: #fff;
+    color: #222;
+    font: inherit;
+}
+
+textarea {
+    resize: vertical;
+    padding: 8px;
+}
+
+input[type="number"] {
+    padding: 7px 8px;
+}
+
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+button {
+    width: 100%;
+    margin-top: 10px;
+    border: 0;
+    border-radius: 5px;
+    padding: 9px 12px;
+    background: #1976d2;
+    color: #fff;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+button:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
+#progressBar {
+    width: 100%;
+    height: 10px;
+    margin-top: 12px;
+    border: 0;
+    border-radius: 5px;
+    overflow: hidden;
+}
+
+#progressBar::-webkit-progress-bar {
+    background: #555;
+}
+
+#progressBar::-webkit-progress-value {
+    background: #43a047;
+}
+
+#progressBar::-moz-progress-bar {
+    background: #43a047;
+}
+
+#progressText {
+    min-height: 18px;
+    margin: 6px 0 0;
+    color: #ccc;
+    font-size: 12px;
+}
+
+#status {
+    min-height: 18px;
+    margin: 8px 0 0;
+}
+
+.credit {
+    margin: 12px 0 0;
+    color: #bbb;
+    font-size: 12px;
+}
+
+a {
+    color: #90caf9;
+}
